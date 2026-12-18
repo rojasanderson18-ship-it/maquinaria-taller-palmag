@@ -846,7 +846,7 @@ function momentoTq(){
 function pintarFecha(){
   var m = momentoTq();
   $('campoHora').style.display = m.atras ? 'block' : 'none';
-  $('ayudaFecha').innerHTML = m.atras ? '<b style="color:#B0600D">Salida de días atrás ('+fechaCorta(m.fecha)+').</b> Escriba la hora en que salió. Queda anotado que se registró hoy.'
+  $('ayudaFecha').innerHTML = m.atras ? 'Escriba la hora en que salió el combustible ese día.'
     : 'Si es una salida de días atrás que no se registró, cambie la fecha.';
 }
 function ponerFechaHoy(){ $('tqFecha').value=hoyISO(); $('tqFecha').max=hoyISO(); $('tqFecha').min=hoyISO(new Date(Date.now()-DIAS_ATRAS_MAX*86400000)); $('tqHora').value=''; pintarFecha(); }
@@ -1491,8 +1491,7 @@ $('guardar').addEventListener('click', function(){
     despacha:cfg.despacha||'',
     firma:firmaPNG(), foto:fotoActual, sync:false
   };
-  if(Mg.atras){ pendienteReg.registradoTs=Date.now();
-    pendienteReg.observacion=(pendienteReg.observacion ? pendienteReg.observacion+' · ' : '')+'Salida de días atrás, registrada el '+fechaCorta(hoyISO())+' '+horaTxt(Date.now()); }
+  if(Mg.atras) pendienteReg.registradoTs=Date.now();   // solo para recalcular el tanqueo siguiente; no se anota en la hoja
   if(danado){ pendienteReg.horDanado=true; pendienteReg.lectura=lec; pendienteReg.deltaLectura=0;
     if(!/hor[oó]metro/i.test(pendienteReg.observacion)) pendienteReg.observacion=('Horómetro dañado. '+pendienteReg.observacion).trim(); }
   pendienteReg.rendimiento = rendimientoDe(pendienteReg);
@@ -1511,7 +1510,6 @@ function mostrarConfirmacionTanqueo(reg, lecIgual){
   var h='';
   h+='<h3>Revisa antes de registrar</h3>';
   h+='<div class="folio">'+esc(reg.equipo)+' · '+fechaCorta(reg.fecha)+' '+esc(reg.hora)+'</div>';
-  if(reg.registradoTs) h+='<div class="aviso amarillo" style="margin-bottom:14px"><b>Salida de días atrás:</b> queda con fecha '+fechaCorta(reg.fecha)+' '+esc(reg.hora)+' y anotado que se registró hoy.</div>';
   if(lecIgual){
     h+='<div class="aviso amarillo" style="margin-bottom:14px">La lectura es igual a la del último tanqueo de este equipo. Verifica que no sea un error de digitación.</div>';
   }
