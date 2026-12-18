@@ -307,6 +307,12 @@ nav button .badge.on{display:block}
     <div class="bloque" id="bloqueDatos" style="display:none">
       <h2>Entrega</h2>
 
+      <div class="fila">
+        <div class="campo"><label for="tqFecha">Fecha de la salida</label><input type="date" id="tqFecha"></div>
+        <div class="campo" id="campoHora" style="display:none"><label for="tqHora">Hora</label><input type="time" id="tqHora"></div>
+      </div>
+      <div class="ayuda" id="ayudaFecha" style="margin:-6px 0 12px">Si es una salida de días atrás que no se registró, cambie la fecha.</div>
+
       <div class="campo">
         <label for="recibe">Quién recibe el combustible</label>
         <select id="recibe"><option value="">Seleccionar…</option></select>
@@ -817,11 +823,33 @@ function galonesHoy(){ var f=hoyISO(),t=0;
 function galonesEquipoHoy(cod){ var f=hoyISO(),t=0;
   for(var i=0;i<registros.length;i++) if(registros[i].fecha===f && registros[i].equipo===cod && !registros[i].anulado) t+=registros[i].galones;
   return n2(t); }
-function ultimoDe(cod){ var u=null;
+function ultimoDe(cod, antes){ var u=null; antes = antes || Infinity;
   for(var i=0;i<registros.length;i++){
     var r=registros[i];
-    if(r.equipo===cod && !r.anulado && r.lectura>0 && (!u || r.ts>u.ts)) u=r;
+    if(r.equipo===cod && !r.anulado && r.lectura>0 && r.ts<antes && (!u || r.ts>u.ts)) u=r;
   } return u; }
+/* el tanqueo con lectura que sigue a un momento (para una salida de días atrás) */
+function siguienteDe(cod, despues){ var u=null;
+  for(var i=0;i<registros.length;i++){
+    var r=registros[i];
+    if(r.equipo===cod && !r.anulado && r.lectura>0 && r.ts>despues && (!u || r.ts<u.ts)) u=r;
+  } return u; }
+/* cuándo fue la salida: hoy (ahora mismo) o un día anterior con la hora que digan */
+var DIAS_ATRAS_MAX = 60;
+function momentoTq(){
+  var f = ($('tqFecha') && $('tqFecha').value) || hoyISO(), hoy = hoyISO();
+  if(f >= hoy){ var ahora = Date.now(); return { fecha:hoy, hora:horaTxt(ahora), ts:ahora, atras:false }; }
+  var h = $('tqHora').value || '';
+  var ts = h ? new Date(f+'T'+h+':00').getTime() : new Date(f+'T12:00:00').getTime();
+  return { fecha:f, hora:h, ts:ts, atras:true, sinHora:!h };
+}
+function pintarFecha(){
+  var m = momentoTq();
+  $('campoHora').style.display = m.atras ? 'block' : 'none';
+  $('ayudaFecha').innerHTML = m.atras ? '<b style="color:#B0600D">Salida de días atrás ('+fechaCorta(m.fecha)+').</b> Escriba la hora en que salió. Queda anotado que se registró hoy.'
+    : 'Si es una salida de días atrás que no se registró, cambie la fecha.';
+}
+function ponerFechaHoy(){ $('tqFecha').value=hoyISO(); $('tqFecha').max=hoyISO(); $('tqFecha').min=hoyISO(new Date(Date.now()-DIAS_ATRAS_MAX*86400000)); $('tqHora').value=''; pintarFecha(); }
 function promedioDiario(dias){
   var lim = Date.now() - dias*86400000, t=0, d={};
   for(var i=0;i<registros.length;i++){
@@ -862,10 +890,10 @@ function promedioRend(cod, excluirId){
   var s=0; vals.forEach(function(v){ s+=v; });
   return n2(s/vals.length);
 }
-function folio(){
-  var n=0;
-  for(var i=0;i<registros.length;i++) if(registros[i].fecha===hoyISO()) n++;
-  return 'TQ-'+hoyISO().replace(/-/g,'')+'-'+String(n+1).padStart(3,'0');
+function folio(f){
+  f = f || hoyISO(); var n=0;
+  for(var i=0;i<registros.length;i++) if(registros[i].fecha===f) n++;
+  return 'TQ-'+f.replace(/-/g,'')+'-'+String(n+1).padStart(3,'0');
 }
 
 /* ---------------- Requisición: trazabilidad de cuándo pedir combustible ---------------- */
@@ -1188,6 +1216,7 @@ function seleccionarEquipo(cod){
   $('btnFoto').textContent='Tomar foto del tablero';
   limpiarFirma();
   var e = eqPorCod(cod);
+  ponerFechaHoy();
   $('bloqueGrilla').style.display='none';
   $('bloqueEquipoSel').style.display='block';
   $('equipoSelTxt').textContent = e ? (e.cod+' · '+e.nom) : cod;
@@ -1333,7 +1362,7 @@ function revisar(){
   }
   else if(e){
     $('lblLectura').textContent = (e.lec==='kilometraje'?'Kilometraje':'Horómetro') + (e.lecOpcional ? ' (si tiene)' : '');
-    var ult=ultimoDe(e.cod);
+    var M=momentoTq(), ult=ultimoDe(e.cod, M.ts), sig=M.atras ? siguienteDe(e.cod, M.ts) : null;
     if(ult){
       var d=n2(lec-ult.lectura);
       $('ayudaLectura').textContent = 'Última: '+galTxt(ult.lectura)+' el '+fechaCorta(ult.fecha)+
@@ -1343,11 +1372,15 @@ function revisar(){
     }
     // el horómetro que anotaron en el preoperativo o el cierre de jornada
     var hc = e.lec==='horometro' && window.Horometros ? Horometros.ultimo()[e.cod] : null;
+    if(M.atras){   // de días atrás: el cierre de jornada de ese día, no el de hoy
+      var cj = e.lec==='horometro' && window.Horometros ? Horometros.cierres().filter(function(c){ return c.cod===e.cod && c.fecha===M.fecha; }) : [];
+      hc = cj.length ? { h: cj[0].inicial || cj[0].final, fecha:M.fecha } : null;
+    }
     // la referencia: el preoperativo o cierre, y si no hay, el último tanqueo
     var ref = hc && hc.h ? { h:hc.h, fecha:hc.fecha, de:'preoperativo o cierre' } : (ult && e.lec==='horometro' ? { h:ult.lectura, fecha:ult.fecha, de:'último tanqueo' } : null);
     if(hc && hc.h) $('ayudaLectura').textContent += ' · Preoperativo/cierre: '+galTxt(hc.h)+' el '+fechaCorta(hc.fecha);
     if(ref && lec>0){
-      var dias = Math.max(1, Math.round((Date.now() - new Date(ref.fecha+'T12:00:00').getTime())/86400000));
+      var dias = Math.max(1, Math.round((M.ts - new Date(ref.fecha+'T12:00:00').getTime())/86400000));
       var cabe = function(v){ return v >= ref.h - 1 && v <= ref.h + 24*dias; };
       if(!cabe(lec)){
         // el horómetro muestra la décima en una casilla aparte: 2402 es 240,2
@@ -1361,7 +1394,9 @@ function revisar(){
       avisos.push(['rojo','La lectura es menor que la anterior ('+galTxt(ult.lectura)+'). Verifica el dato antes de registrar.']);
     else if(ult && lec>0 && lec===ult.lectura)
       avisos.push(['amarillo','La lectura es igual a la del último tanqueo ('+galTxt(ult.lectura)+'). Verifica que no sea un error de digitación.']);
-    if(ult && (Date.now()-ult.ts) < 2*3600000)
+    if(sig && lec>0 && lec>sig.lectura)
+      avisos.push(['rojo','La lectura es mayor que la del tanqueo siguiente ('+galTxt(sig.lectura)+' el '+fechaCorta(sig.fecha)+'). Revise la fecha o el dato.']);
+    if(ult && Math.abs(M.ts-ult.ts) < 2*3600000)
       avisos.push(['amarillo','Este equipo se tanqueó hace menos de dos horas ('+galTxt(ult.galones)+' gal). Confirma que no sea repetido.']);
     // rendimiento fuera de rango
     if(ult && lec>ult.lectura && gal>0){
@@ -1377,7 +1412,16 @@ function revisar(){
       }
     }
   }
-  var cmb = equipoSel ? combEq(equipoSel) : 'acpm', s=saldoDe(cmb);
+  var cmb = equipoSel ? combEq(equipoSel) : 'acpm', s=saldoDe(cmb), MM=momentoTq();
+  if(MM.atras){
+    if(MM.sinHora) avisos.push(['info','Escriba la hora en que salió el combustible ese día.']);
+    var ajDesp = movimientos.filter(function(m){ return m.tipo==='ajuste' && m.ts>MM.ts && (esGasM(m)?'gasolina':'acpm')===cmb; }).sort(function(a,b){ return a.ts-b.ts; })[0];
+    if(ajDesp){
+      var esIni=/saldo inicial/i.test(ajDesp.nota||''), que = esIni ? 'el saldo inicial' : cmb==='gasolina' ? 'un conteo de canecas' : 'un cierre por tanque vacío';
+      avisos.push(['amarillo','Después de esa fecha está '+que+' ('+fechaCorta(ajDesp.fecha)+'): esta salida queda antes y no cambia el saldo de hoy'+
+        (esIni ? '.' : '; '+(cmb==='gasolina'?'ese conteo':'ese cierre')+' ya la contaba como faltante.')]);
+    }
+  }
   if(cmb==='gasolina'){
     if(!hayGas()) avisos.push(['info','Todavía no hay saldo de gasolina: registre el conteo de las canecas en Tanque → Estado, o la llegada de la estación.']);
     else if(gal>s) avisos.push(['rojo','En las canecas solo quedan '+galTxt(s)+' gal de gasolina. Registre la llegada o corrija la cantidad.']);
@@ -1403,6 +1447,8 @@ function revisar(){
 }
 $('galones').addEventListener('input', revisar);
 $('lectura').addEventListener('input', revisar);
+$('tqFecha').addEventListener('change', function(){ pintarFecha(); revisar(); });
+$('tqHora').addEventListener('change', revisar);
 $('horDanado').addEventListener('change', revisar);
 $('menos').addEventListener('click',function(){ $('galones').value=Math.max(0,n2((Number($('galones').value)||0)-1)); revisar(); });
 $('mas').addEventListener('click',function(){ $('galones').value=n2((Number($('galones').value)||0)+1); revisar(); });
@@ -1417,6 +1463,10 @@ $('guardar').addEventListener('click', function(){
   if(!cod){ alert('Selecciona el equipo que se está tanqueando.'); return; }
   if(!quien){ alert('Falta el nombre de quien recibe el combustible.'); return; }
   if(gal<=0){ alert('Escribe cuántos galones se entregaron.'); return; }
+  var Mg = momentoTq();
+  if($('tqFecha').value > hoyISO()){ alert('La fecha no puede ser después de hoy.'); return; }
+  if(Mg.atras && Mg.fecha < hoyISO(new Date(Date.now()-DIAS_ATRAS_MAX*86400000))){ alert('Solo se pueden registrar salidas de los últimos '+DIAS_ATRAS_MAX+' días.'); return; }
+  if(Mg.atras && Mg.sinHora){ alert('Escriba la hora en que salió el combustible ese día.'); return; }
   var eSel = eqPorCod(cod), danado = eSel && eSel.lec==='horometro' && $('horDanado').checked,
       pideLec = eSel && eSel.lec!=='ninguna' && !eSel.lecOpcional && !danado;
   if(pideLec && lec<=0){ alert('Falta la lectura del horómetro o el kilometraje.'); return; }
@@ -1426,21 +1476,23 @@ $('guardar').addEventListener('click', function(){
     alert('Este tanqueo tiene una alerta. Escribe la justificación para poder registrarlo.'); return;
   }
 
-  var e=eqPorCod(cod), ult=ultimoDe(cod);
+  var e=eqPorCod(cod), ult=ultimoDe(cod, Mg.ts);
   var delta = ult && lec>ult.lectura ? n2(lec-ult.lectura) : 0;
   var lecIgual = ult && lec>0 && lec===ult.lectura;
   var pendienteReg = {
-    id:'r'+Date.now()+Math.floor(Math.random()*1000),
-    folio:folio(), ts:Date.now(), fecha:hoyISO(), hora:horaTxt(Date.now()),
+    id:'r'+Mg.ts+Math.floor(Math.random()*1000),   // el momento va en el ID: así se ordena bien en todos los celulares
+    folio:folio(Mg.fecha), ts:Mg.ts, fecha:Mg.fecha, hora:Mg.hora,
     equipo:cod, equipoNom:e?e.nom:'', recibe:quien,
     lecturaTipo:e?e.lec:'horometro', lectura:lec, deltaLectura:delta,
     galones:n2(gal), precio:precioDe(combEq(cod)), costo:n2(gal*precioDe(combEq(cod))), comb:combEq(cod),
-    saldoDespues:n2(saldoDe(combEq(cod))-gal),
+    saldoDespues: Mg.atras && window.Combustible ? n2(Combustible.saldo(movComb(combEq(cod)), tqComb(combEq(cod)), Mg.ts)-gal) : n2(saldoDe(combEq(cod))-gal),
     justificacion:$('justificacion').value.trim(),
     observacion:$('observacion').value.trim(),
     despacha:cfg.despacha||'',
     firma:firmaPNG(), foto:fotoActual, sync:false
   };
+  if(Mg.atras){ pendienteReg.registradoTs=Date.now();
+    pendienteReg.observacion=(pendienteReg.observacion ? pendienteReg.observacion+' · ' : '')+'Salida de días atrás, registrada el '+fechaCorta(hoyISO())+' '+horaTxt(Date.now()); }
   if(danado){ pendienteReg.horDanado=true; pendienteReg.lectura=lec; pendienteReg.deltaLectura=0;
     if(!/hor[oó]metro/i.test(pendienteReg.observacion)) pendienteReg.observacion=('Horómetro dañado. '+pendienteReg.observacion).trim(); }
   pendienteReg.rendimiento = rendimientoDe(pendienteReg);
@@ -1459,6 +1511,7 @@ function mostrarConfirmacionTanqueo(reg, lecIgual){
   var h='';
   h+='<h3>Revisa antes de registrar</h3>';
   h+='<div class="folio">'+esc(reg.equipo)+' · '+fechaCorta(reg.fecha)+' '+esc(reg.hora)+'</div>';
+  if(reg.registradoTs) h+='<div class="aviso amarillo" style="margin-bottom:14px"><b>Salida de días atrás:</b> queda con fecha '+fechaCorta(reg.fecha)+' '+esc(reg.hora)+' y anotado que se registró hoy.</div>';
   if(lecIgual){
     h+='<div class="aviso amarillo" style="margin-bottom:14px">La lectura es igual a la del último tanqueo de este equipo. Verifica que no sea un error de digitación.</div>';
   }
@@ -1501,6 +1554,7 @@ function avisarHorometroDanado(reg){
 }
 function guardarTanqueoConfirmado(reg){
   registros.push(reg);
+  if(reg.registradoTs) recalcularRend();   // una salida de días atrás cambia las horas del tanqueo siguiente
   guardarTodo();
   avisarHorometroDanado(reg);
   limpiarFormulario();
